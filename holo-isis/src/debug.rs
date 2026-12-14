@@ -58,6 +58,7 @@ pub enum Debug<'a> {
     LspPurge(LevelNumber, &'a Lsp, LspPurgeReason),
     LspDelete(LevelNumber, &'a Lsp),
     LspRefresh(LevelNumber, &'a Lsp),
+    LspRetransmit(&'a Interface, LevelNumber, &'a Lsp),
     // Hostnames
     HostnameUpdate(SystemId, &'a str),
     HostnameRemove(SystemId),
@@ -191,6 +192,9 @@ impl Debug<'_> {
                 // Parent span(s): isis-instance
                 debug!(%level, lsp_id = %lsp.lsp_id.to_yang(), seqno = %lsp.seqno, len = %lsp.raw.len(), "{}", self);
             }
+            Debug::LspRetransmit(iface, level, lsp) => {
+                debug!(%level, interface = iface.name, lsp_id = %lsp.lsp_id.to_yang(), seqno = %lsp.seqno, len = %lsp.raw.len(), "{}", self);
+            }
             Debug::LspTooLarge(iface, level, lsp) => {
                 // Parent span(s): isis-instance
                 debug!(interface = %iface.name, %level, lsp_id = %lsp.lsp_id.to_yang(), len = %lsp.raw.len(), "{}", self);
@@ -323,6 +327,9 @@ impl std::fmt::Display for Debug<'_> {
             }
             Debug::LspRefresh(..) => {
                 write!(f, "refreshing LSP")
+            }
+            Debug::LspRetransmit(..) => {
+                write!(f, "retransmitting LSP")
             }
             Debug::HostnameUpdate(..) => {
                 write!(f, "updating hostname mapping")

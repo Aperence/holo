@@ -871,7 +871,7 @@ fn process_pdu_lsp(
                         .log();
                 }
                 if allow_flood {
-                    other_iface.srm_list_add(instance, level, lsp, false);
+                    other_iface.srm_list_add(instance, level, lse, false);
                     other_iface.ssn_list_del(level, &lsp.lsp_id);
                 } else {
                     other_iface.ssn_list_add(level, lsp.as_snp_entry());
@@ -946,7 +946,7 @@ fn process_pdu_lsp(
 
             // Update LSP flooding flags for the incoming interface.
             if allow_flood {
-                iface.srm_list_add(instance, level, &lse.data, false);
+                iface.srm_list_add(instance, level, lse, false);
                 iface.ssn_list_del(level, &lsp.lsp_id);
             } else {
                 iface.ssn_list_add(level, lse.data.as_snp_entry());
@@ -1082,7 +1082,7 @@ fn process_pdu_snp(
                 }
                 Ordering::Greater => {
                     iface.ssn_list_del(level, &entry.lsp_id);
-                    iface.srm_list_add(instance, level, &lse.data, false);
+                    iface.srm_list_add(instance, level, lse, false);
                 }
                 Ordering::Less => {
                     iface.ssn_list_add(level, lse.data.as_snp_entry());
@@ -1121,16 +1121,15 @@ fn process_pdu_snp(
         && start <= end
     {
         let lsdb = instance.state.lsdb.get(level);
-        for lsp in lsdb
+        for lse in lsdb
             .range(&arenas.lsp_entries, start..=end)
-            .map(|lse| &lse.data)
-            .filter(|lsp| !lsp_entries.contains_key(&lsp.lsp_id))
+            .filter(|lse| !lsp_entries.contains_key(&lse.data.lsp_id))
             // Exclude LSPs with zero Remaining Lifetime.
-            .filter(|lsp| lsp.rem_lifetime != 0)
+            .filter(|lse| lse.data.rem_lifetime != 0)
             // Exclude LSPs with zero sequence number.
-            .filter(|lsp| lsp.seqno != 0)
+            .filter(|lse| lse.data.seqno != 0)
         {
-            iface.srm_list_add(instance, level, lsp, false);
+            iface.srm_list_add(instance, level, lse, false);
         }
     }
 
@@ -1189,13 +1188,12 @@ pub(crate) fn process_adj_init_lsdb_sync(
     // synchronization.
     for level in adj.level_usage {
         let lsdb = instance.state.lsdb.get(level);
-        for lsp in lsdb
+        for lse in lsdb
             .iter(&arenas.lsp_entries)
-            .map(|lse| &lse.data)
-            .filter(|lsp| lsp.rem_lifetime != 0)
-            .filter(|lsp| lsp.seqno != 0)
+            .filter(|lse| lse.data.rem_lifetime != 0)
+            .filter(|lse| lse.data.seqno != 0)
         {
-            iface.srm_list_add(instance, level, lsp, true);
+            iface.srm_list_add(instance, level, lse, true);
         }
     }
 
@@ -1573,6 +1571,34 @@ pub(crate) fn process_lsp_refresh(
         auth.as_ref().and_then(|auth| auth.get_key_send()),
     );
     lsdb::lsp_originate(instance, arenas, level, lsp);
+
+    Ok(())
+}
+
+// ===== LSP retransmit event =====
+
+pub(crate) fn process_lsp_retransmit(
+    instance: &mut InstanceUpView<'_>,
+    arenas: &mut InstanceArenas,
+    iface_key: InterfaceKey,
+    level: LevelNumber,
+    lse_key: LspEntryKey,
+) -> Result<(), Error> {
+    // Lookup interface.
+    let iface = arenas.interfaces.get_mut_by_key(&iface_key)?;
+
+    // Lookup LSP entry in the LSDB.
+    let lsdb = instance.state.lsdb.get(level);
+    let lsp = lsdb
+        .get_by_key(&arenas.lsp_entries, &lse_key)
+        .map(|(_, lse)| &lse.data)?;
+
+    // Log LSP retransmission.
+    if instance.config.trace_opts.lsdb {
+        Debug::LspRetransmit(&iface, level, lsp).log();
+    }
+
+    iface.enqueue_lsp(lsp, level);
 
     Ok(())
 }

@@ -1758,7 +1758,7 @@ pub(crate) fn lsp_originate(
 
     // Flood LSP over all interfaces.
     for iface in arenas.interfaces.iter_mut() {
-        iface.srm_list_add(instance, level, &lse.data, false);
+        iface.srm_list_add(instance, level, &lse, false);
     }
 
     // Schedule LSP refreshing.
@@ -1805,7 +1805,6 @@ pub(crate) fn lsp_purge(
 
     // Install the purged LSP to trigger a SPF run.
     let lse = install(instance, &mut arenas.lsp_entries, level, lsp);
-    let lsp = &lse.data;
 
     // Stop the LSP's refresh timer.
     lse.refresh_timer = None;
@@ -1823,6 +1822,6 @@ pub(crate) fn lsp_purge(
 
     // Send purged LSP to all interfaces.
     for iface in arenas.interfaces.iter_mut() {
-        iface.srm_list_add(instance, level, lsp, false);
+        iface.srm_list_add(instance, level, lse, false);
     }
 }

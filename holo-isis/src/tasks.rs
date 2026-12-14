@@ -21,7 +21,6 @@ use crate::collections::LspEntryId;
 use crate::debug::LspPurgeReason;
 use crate::instance::InstanceUpView;
 use crate::interface::{Interface, InterfaceType};
-use crate::network::MulticastAddr;
 use crate::northbound::configuration::TraceOptionPacketResolved;
 use crate::packet::auth::AuthMethod;
 use crate::packet::pdu::{Hello, Lsp, Pdu};
@@ -97,6 +96,7 @@ pub mod messages {
             LspPurge(LspPurgeMsg),
             LspDelete(LspDeleteMsg),
             LspRefresh(LspRefreshMsg),
+            LspRetransmit(LspRetransmitMsg),
             SpfDelayEvent(SpfDelayEventMsg),
         }
 
@@ -176,6 +176,15 @@ pub mod messages {
             pub level: LevelNumber,
             pub lse_key: LspEntryKey,
         }
+
+        #[derive(Debug)]
+        #[derive(Deserialize, Serialize)]
+        pub struct LspRetransmitMsg {
+            pub iface_key: InterfaceKey,
+            pub level: LevelNumber,
+            pub lse_key: LspEntryKey,
+        }
+
         #[derive(Debug)]
         #[derive(Deserialize, Serialize)]
         pub struct SpfDelayEventMsg {
@@ -505,22 +514,27 @@ pub(crate) fn csnp_interval(
 
 // Send periodic IS-IS LSP retransmissions.
 pub(crate) fn lsp_rxmt_interval(
+    lsp_retransmitp: &UnboundedSender<messages::input::LspRetransmitMsg>,
     iface: &Interface,
-    lsp: Lsp,
-    dst: MulticastAddr,
+    level: LevelNumber,
+    lse_id: LspEntryId,
     interval: Duration,
 ) -> IntervalTask {
     #[cfg(not(feature = "testing"))]
     {
-        let pdu = Pdu::Lsp(lsp);
-        let net_tx_pdup = iface.state.net.as_ref().unwrap().net_tx_pdup.clone();
+        let iface_id = iface.id;
+        let lsp_retransmitpp = lsp_retransmitp.clone();
+
         IntervalTask::new(interval, false, move || {
-            let pdu = pdu.clone();
-            let net_tx_pdup = net_tx_pdup.clone();
+            let lsp_retransmitp = lsp_retransmitpp.clone();
 
             async move {
-                let msg = messages::output::NetTxPduMsg { pdu, dst };
-                let _ = net_tx_pdup.send(msg);
+                let msg = messages::input::LspRetransmitMsg {
+                    iface_key: iface_id.into(),
+                    level,
+                    lse_key: lse_id.into(),
+                };
+                let _ = lsp_retransmitp.send(msg);
             }
         })
     }

@@ -37,7 +37,7 @@ use crate::packet::tlv::{
 };
 use crate::packet::{LanId, LevelNumber, LevelType, Levels, LspId, SystemId};
 use crate::tasks::messages::output::NetTxPduMsg;
-use crate::{network, tasks};
+use crate::{lsdb, network, tasks};
 
 #[derive(Debug)]
 pub struct Interface {
@@ -762,7 +762,7 @@ impl Interface {
         &mut self,
         instance: &InstanceUpView<'_>,
         level: LevelNumber,
-        lsp: &Lsp,
+        lse: &lsdb::LspEntry,
         rxmt_only: bool,
     ) {
         // Proceed only if the interface is active and enabled for this level.
@@ -771,6 +771,8 @@ impl Interface {
         {
             return;
         }
+
+        let lsp = &lse.data;
 
         // Skip adding the LSP if there are no active adjacencies or the LSP's
         // sequence number is zero.
@@ -785,24 +787,19 @@ impl Interface {
             return;
         }
 
-        // ISO 10589 - Section 7.3.16.3:
-        // "A system shall decrement the Remaining Lifetime in the PDU being
-        // transmitted by at least one".
-        let mut lsp = lsp.clone();
-        lsp.set_rem_lifetime(lsp.rem_lifetime().saturating_sub(1));
-
         // For point-to-point interfaces, all LSPs require acknowledgment.
         // Retransmissions will occur until an acknowledgment is received.
         if self.config.interface_type == InterfaceType::PointToPoint {
             if let Some(adj) = &self.state.p2p_adjacency
                 && adj.level_usage.intersects(level)
             {
+                // Start a retransmission timer
                 let rxmt_interval = self.config.lsp_rxmt_interval;
-                let dst = self.config.interface_type.multicast_addr(level);
                 let task = tasks::lsp_rxmt_interval(
+                    &instance.tx.protocol_input.lsp_retransmit,
                     self,
-                    lsp.clone(),
-                    dst,
+                    level,
+                    lse.id,
                     rxmt_interval,
                 );
                 self.state.srm_list.get_mut(level).insert(lsp.lsp_id, task);
@@ -812,10 +809,8 @@ impl Interface {
         }
 
         // Enqueue LSP for transmission.
-        //
-        // TODO: Implement LSP pacing.
         if !rxmt_only {
-            self.enqueue_pdu(Pdu::Lsp(lsp), level);
+            self.enqueue_lsp(lsp, level);
         }
     }
 
@@ -834,6 +829,16 @@ impl Interface {
 
     pub(crate) fn ssn_list_del(&mut self, level: LevelNumber, lsp_id: &LspId) {
         self.state.ssn_list.get_mut(level).remove(lsp_id);
+    }
+
+    pub(crate) fn enqueue_lsp(&mut self, lsp: &Lsp, level: LevelNumber) {
+        // ISO 10589 - Section 7.3.16.3:
+        // "A system shall decrement the Remaining Lifetime in the PDU being
+        // transmitted by at least one".
+        let mut lsp = lsp.clone();
+        lsp.set_rem_lifetime(lsp.rem_lifetime().saturating_sub(1));
+
+        self.enqueue_pdu(Pdu::Lsp(lsp), level);
     }
 
     pub(crate) fn enqueue_pdu(&mut self, pdu: Pdu, level: LevelNumber) {
