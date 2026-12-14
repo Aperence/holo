@@ -58,6 +58,7 @@ pub enum Debug<'a> {
     LspPurge(LevelNumber, &'a Lsp, LspPurgeReason),
     LspDelete(LevelNumber, &'a Lsp),
     LspRefresh(LevelNumber, &'a Lsp),
+    LspTransmit(&'a Interface),
     LspRetransmit(&'a Interface, LevelNumber, &'a Lsp),
     // Hostnames
     HostnameUpdate(SystemId, &'a str),
@@ -191,6 +192,9 @@ impl Debug<'_> {
             | Debug::LspRefresh(level, lsp) => {
                 // Parent span(s): isis-instance
                 debug!(%level, lsp_id = %lsp.lsp_id.to_yang(), seqno = %lsp.seqno, len = %lsp.raw.len(), "{}", self);
+            }
+            Debug::LspTransmit(iface) => {
+                debug!(interface = iface.name, "{}", self);
             }
             Debug::LspRetransmit(iface, level, lsp) => {
                 debug!(%level, interface = iface.name, lsp_id = %lsp.lsp_id.to_yang(), seqno = %lsp.seqno, len = %lsp.raw.len(), "{}", self);
@@ -327,6 +331,9 @@ impl std::fmt::Display for Debug<'_> {
             }
             Debug::LspRefresh(..) => {
                 write!(f, "refreshing LSP")
+            }
+            Debug::LspTransmit(..) => {
+                write!(f, "transmitting LSP")
             }
             Debug::LspRetransmit(..) => {
                 write!(f, "retransmitting LSP")

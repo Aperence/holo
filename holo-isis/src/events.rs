@@ -1575,6 +1575,26 @@ pub(crate) fn process_lsp_refresh(
     Ok(())
 }
 
+// ===== LSP transmission event =====
+
+pub(crate) fn process_lsp_transmit(
+    instance: &mut InstanceUpView<'_>,
+    arenas: &mut InstanceArenas,
+    iface_key: InterfaceKey,
+) -> Result<(), Error> {
+    // Lookup interface.
+    let iface = arenas.interfaces.get_mut_by_key(&iface_key)?;
+
+    // Log LSP transmission.
+    if instance.config.trace_opts.lsdb {
+        Debug::LspTransmit(&iface).log();
+    }
+
+    iface.transmit_lsp();
+
+    Ok(())
+}
+
 // ===== LSP retransmit event =====
 
 pub(crate) fn process_lsp_retransmit(
@@ -1598,7 +1618,7 @@ pub(crate) fn process_lsp_retransmit(
         Debug::LspRetransmit(&iface, level, lsp).log();
     }
 
-    iface.enqueue_lsp(lsp, level);
+    iface.enqueue_lsp(instance, lsp, level);
 
     Ok(())
 }

@@ -96,6 +96,7 @@ pub mod messages {
             LspPurge(LspPurgeMsg),
             LspDelete(LspDeleteMsg),
             LspRefresh(LspRefreshMsg),
+            LspTransmit(LspTransmitMsg),
             LspRetransmit(LspRetransmitMsg),
             SpfDelayEvent(SpfDelayEventMsg),
         }
@@ -175,6 +176,12 @@ pub mod messages {
         pub struct LspRefreshMsg {
             pub level: LevelNumber,
             pub lse_key: LspEntryKey,
+        }
+
+        #[derive(Debug)]
+        #[derive(Deserialize, Serialize)]
+        pub struct LspTransmitMsg {
+            pub iface_key: InterfaceKey,
         }
 
         #[derive(Debug)]
@@ -639,6 +646,39 @@ pub(crate) fn lsp_refresh_timer(
     #[cfg(feature = "testing")]
     {
         TimeoutTask {}
+    }
+}
+
+// LSP transmit interval task.
+pub(crate) fn lsp_transmit_interval(
+    iface: &Interface,
+    immediate: bool,
+    lsp_transmitp: &UnboundedSender<messages::input::LspTransmitMsg>,
+) -> IntervalTask {
+    #[cfg(not(feature = "testing"))]
+    {
+        let iface_id = iface.id;
+        let lsp_transmitpp = lsp_transmitp.clone();
+
+        IntervalTask::with_jitter(
+            iface.config.lsp_pacing_interval,
+            JITTER,
+            immediate,
+            move || {
+                let lsp_transmitp = lsp_transmitpp.clone();
+
+                async move {
+                    let msg = messages::input::LspTransmitMsg {
+                        iface_key: iface_id.into(),
+                    };
+                    let _ = lsp_transmitp.send(msg);
+                }
+            },
+        )
+    }
+    #[cfg(feature = "testing")]
+    {
+        IntervalTask {}
     }
 }
 

@@ -7,9 +7,10 @@
 // See: https://nlnet.nl/NGI0
 //
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{self, AtomicU32};
+use std::time::Instant;
 
 use chrono::{DateTime, Utc};
 use holo_utils::ip::{AddrList, AddressFamily};
@@ -74,6 +75,8 @@ pub struct InterfaceState {
     pub packet_counters: Levels<InterfacePacketCounters>,
     pub discontinuity_time: DateTime<Utc>,
     pub tasks: InterfaceTasks,
+    pub queue: VecDeque<(LevelNumber, Lsp)>,
+    pub pacing: InterfacePacing,
 }
 
 #[derive(Debug)]
@@ -91,6 +94,12 @@ pub struct InterfaceTasks {
     pub dis_initial_election: Levels<Option<TimeoutTask>>,
     pub psnp_interval: Levels<Option<IntervalTask>>,
     pub csnp_interval: Levels<Option<IntervalTask>>,
+}
+
+#[derive(Debug, Default)]
+pub struct InterfacePacing {
+    pub last: Option<Instant>,
+    pub task: Option<IntervalTask>,
 }
 
 #[derive(Debug, Default)]
@@ -810,7 +819,7 @@ impl Interface {
 
         // Enqueue LSP for transmission.
         if !rxmt_only {
-            self.enqueue_lsp(lsp, level);
+            self.enqueue_lsp(instance, lsp, level);
         }
     }
 
@@ -831,14 +840,23 @@ impl Interface {
         self.state.ssn_list.get_mut(level).remove(lsp_id);
     }
 
-    pub(crate) fn enqueue_lsp(&mut self, lsp: &Lsp, level: LevelNumber) {
-        // ISO 10589 - Section 7.3.16.3:
-        // "A system shall decrement the Remaining Lifetime in the PDU being
-        // transmitted by at least one".
-        let mut lsp = lsp.clone();
-        lsp.set_rem_lifetime(lsp.rem_lifetime().saturating_sub(1));
+    pub(crate) fn enqueue_lsp(
+        &mut self,
+        instance: &InstanceUpView<'_>,
+        lsp: &Lsp,
+        level: LevelNumber
+    ) {
+        self.state.queue.push_back((level, lsp.clone()));
 
-        self.enqueue_pdu(Pdu::Lsp(lsp), level);
+        #[cfg(feature = "deterministic")]
+        {
+            self.transmit_lsp();
+        }
+
+        #[cfg(not(feature = "deterministic"))]
+        {
+            self.schedule_lsp_transmission(instance);
+        }
     }
 
     pub(crate) fn enqueue_pdu(&mut self, pdu: Pdu, level: LevelNumber) {
@@ -877,6 +895,54 @@ impl Interface {
             dst,
         };
         let _ = self.state.net.as_ref().unwrap().net_tx_pdup.send(msg);
+    }
+
+    pub(crate) fn schedule_lsp_transmission(
+        &mut self,
+        instance: &InstanceUpView<'_>,
+    ) {
+        let pacing = &self.state.pacing;
+
+        // Already scheduled, exit early
+        if pacing.task.is_some() {
+            return;
+        }
+
+        // Transmit LSP immediately if:
+        //  1. This is the first LSP, *OR*
+        //  2. At least one pacing interval elapsed since the last LSP transmission
+        let immediate = pacing
+            .last
+            .is_none_or(|last|
+                last.elapsed() > self.config.lsp_pacing_interval
+            );
+
+        let task = tasks::lsp_transmit_interval(
+            self,
+            immediate,
+            &instance.tx.protocol_input.lsp_transmit
+        );
+        self.state.pacing.task = Some(task);
+    }
+
+    pub(crate) fn transmit_lsp(&mut self) {
+        let Some((level, mut lsp)) = self.state.queue.pop_front() else {
+            return;
+        };
+
+        // ISO 10589 - Section 7.3.16.3:
+        // "A system shall decrement the Remaining Lifetime in the PDU being
+        // transmitted by at least one".
+        lsp.set_rem_lifetime(lsp.rem_lifetime().saturating_sub(1));
+
+        self.enqueue_pdu(Pdu::Lsp(lsp), level);
+
+        if self.state.queue.is_empty() {
+            // No more LSPs, stop the LSP transmit task
+            self.state.pacing.task = None;
+        }
+
+        self.state.pacing.last = Some(Instant::now());
     }
 }
 

@@ -38,7 +38,7 @@ use crate::packet::{LevelNumber, LevelType, Levels, SystemId};
 use crate::route::{Route, RouteFlags, RouteSys, SummaryRoute};
 use crate::spf::{SpfLogEntry, SpfScheduler, Spt, Topologies};
 use crate::tasks::messages::input::{
-    AdjHoldTimerMsg, AdjInitLsdbSyncMsg, DisElectionMsg, LspDeleteMsg, LspOriginateMsg, LspPurgeMsg, LspRefreshMsg, LspRetransmitMsg, NetRxPduMsg, SendCsnpMsg, SendPsnpMsg, SpfDelayEventMsg,
+    AdjHoldTimerMsg, AdjInitLsdbSyncMsg, DisElectionMsg, LspDeleteMsg, LspOriginateMsg, LspPurgeMsg, LspRefreshMsg, LspRetransmitMsg, LspTransmitMsg, NetRxPduMsg, SendCsnpMsg, SendPsnpMsg, SpfDelayEventMsg,
 };
 use crate::tasks::messages::{ProtocolInputMsg, ProtocolOutputMsg};
 use crate::{events, ibus, spf, tasks};
@@ -160,6 +160,8 @@ pub struct ProtocolInputChannelsTx {
     pub lsp_delete: UnboundedSender<LspDeleteMsg>,
     // LSP refresh event.
     pub lsp_refresh: UnboundedSender<LspRefreshMsg>,
+    // LSP transmit event.
+    pub lsp_transmit: UnboundedSender<LspTransmitMsg>,
     // LSP retransmit event.
     pub lsp_retransmit: UnboundedSender<LspRetransmitMsg>,
     // SPF Delay FSM event.
@@ -188,6 +190,8 @@ pub struct ProtocolInputChannelsRx {
     pub lsp_delete: UnboundedReceiver<LspDeleteMsg>,
     // LSP refresh event.
     pub lsp_refresh: UnboundedReceiver<LspRefreshMsg>,
+    // LSP transmit event.
+    pub lsp_transmit: UnboundedReceiver<LspTransmitMsg>,
     // LSP retransmit event.
     pub lsp_retransmit: UnboundedReceiver<LspRetransmitMsg>,
     // SPF Delay FSM event.
@@ -415,6 +419,7 @@ impl ProtocolInstance for Instance {
         let (lsp_purgep, lsp_purgec) = mpsc::unbounded_channel();
         let (lsp_deletep, lsp_deletec) = mpsc::unbounded_channel();
         let (lsp_refreshp, lsp_refreshc) = mpsc::unbounded_channel();
+        let (lsp_transmitp, lsp_transmitc) = mpsc::unbounded_channel();
         let (lsp_retransmitp, lsp_retransmitc) = mpsc::unbounded_channel();
         let (spf_delay_eventp, spf_delay_eventc) = mpsc::unbounded_channel();
 
@@ -429,6 +434,7 @@ impl ProtocolInstance for Instance {
             lsp_purge: lsp_purgep,
             lsp_delete: lsp_deletep,
             lsp_refresh: lsp_refreshp,
+            lsp_transmit: lsp_transmitp,
             lsp_retransmit: lsp_retransmitp,
             spf_delay_event: spf_delay_eventp,
         };
@@ -443,6 +449,7 @@ impl ProtocolInstance for Instance {
             lsp_purge: lsp_purgec,
             lsp_delete: lsp_deletec,
             lsp_refresh: lsp_refreshc,
+            lsp_transmit: lsp_transmitc,
             lsp_retransmit: lsp_retransmitc,
             spf_delay_event: spf_delay_eventc,
         };
@@ -619,6 +626,12 @@ impl MessageReceiver<ProtocolInputMsg> for ProtocolInputChannelsRx {
             }
             msg = self.lsp_delete.recv() => {
                 msg.map(ProtocolInputMsg::LspDelete)
+            }
+            msg = self.lsp_transmit.recv() => {
+                msg.map(ProtocolInputMsg::LspTransmit)
+            }
+            msg = self.lsp_retransmit.recv() => {
+                msg.map(ProtocolInputMsg::LspRetransmit)
             }
             msg = self.lsp_refresh.recv() => {
                 msg.map(ProtocolInputMsg::LspRefresh)
@@ -874,6 +887,13 @@ fn process_protocol_msg(
                 arenas,
                 msg.level,
                 msg.lse_key,
+            )?;
+        }
+        ProtocolInputMsg::LspTransmit(msg) => {
+            events::process_lsp_transmit(
+                instance,
+                arenas,
+                msg.iface_key
             )?;
         }
         ProtocolInputMsg::LspRetransmit(msg) => {
